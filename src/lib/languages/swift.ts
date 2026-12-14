@@ -5,7 +5,6 @@ import { XcodeProject } from '@bacons/xcode';
 import * as path from 'path';
 import type { LanguageAdapter, LanguageContext, PackageInfo } from "../language-adapter.js";
 import { Package } from "../package.js";
-import { sh } from "../shell-utils.js";
 import type { Workspace } from "../workspace.js";
 import { existsAny } from "../file-utils.js";
 
@@ -155,27 +154,26 @@ export class SwiftLanguageAdapter implements LanguageAdapter {
 
     try {
       let searchPath = this.derivedDataPath;
+      const derivedDataEntries = await readdir(this.derivedDataPath, { withFileTypes: true });
+      let searchEntries = derivedDataEntries;
+
       if (projectName) {
-        try {
-          const { stdout: projectDerivedData } = await sh(`find "${this.derivedDataPath}" -maxdepth 1 -type d -name "${projectName}-*"`);
-          const firstPath = projectDerivedData.trim().split('\n')[0];
-          if (firstPath) {
-            searchPath = join(firstPath, 'SourcePackages', 'checkouts');
-          }
-        } catch (e) {
-          // Ignore if we can't find a project-specific path, we'll just search the whole directory
+        const prefix = `${projectName}-`;
+        const projectDir = derivedDataEntries.find(
+          (e) => e.isDirectory() && e.name.startsWith(prefix),
+        );
+        if (projectDir) {
+          searchPath = join(this.derivedDataPath, projectDir.name, 'SourcePackages', 'checkouts');
+          searchEntries = await readdir(searchPath, { withFileTypes: true });
         }
       }
 
-      const { stdout } = await sh(`find "${searchPath}" -maxdepth 1 -type d -name "${name}"`);
-      const foundPath = stdout.trim();
-      if (foundPath) {
-
-
-        return foundPath;
+      const packageDir = searchEntries.find((e) => e.isDirectory() && e.name === name);
+      if (packageDir) {
+        return join(searchPath, packageDir.name);
       }
     } catch (e) {
-      // find command fails if it doesn't find anything
+      // DerivedData or checkouts directory does not exist or cannot be read
     }
 
     return 'unknown';
